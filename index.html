@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alien wave</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#07061a;--ink:#e9fbff;--glow:#7ff5ff;--pink:#ff8fe0}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellipse at 50% 120%,#1b1050 0%,#07061a 60%);color:var(--ink);font-family:"Space Grotesk",system-ui,sans-serif;touch-action:none}
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);opacity:.22;filter:saturate(.6) hue-rotate(140deg)}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#ui{position:fixed;inset:0;display:grid;place-items:center;text-align:center;padding:24px;background:rgba(7,6,26,.55);backdrop-filter:blur(4px);transition:opacity .4s}
+#ui.off{opacity:0;pointer-events:none}
+h1{font-size:clamp(34px,7vw,56px);line-height:1.05;margin:0 0 10px}
+p{margin:0 0 22px;opacity:.8;max-width:34ch}
+button{font:700 18px "Space Grotesk",sans-serif;padding:14px 28px;border-radius:999px;border:2px solid var(--glow);background:transparent;color:var(--glow);cursor:pointer;box-shadow:0 0 24px rgba(127,245,255,.35)}
+button:hover,button:focus-visible{background:var(--glow);color:var(--bg);outline:none}
+#status{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);font-size:14px;opacity:.75;white-space:nowrap}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted></video>
+<canvas id="c"></canvas>
+<div id="ui">
+  <div>
+    <div style="font-size:56px">👽🌀🪐</div>
+    <h1>Wave hello</h1>
+    <p>Close your hand, then open it. Close then open your hand for a burst. Point one finger to draw a trail. Clap to change the scene.</p>
+    <button id="go">Start camera and mic</button>
+  </div>
+</div>
+<div id="scene" style="position:fixed;top:18px;left:50%;transform:translateX(-50%);font:700 clamp(28px,5vw,44px) 'Space Grotesk',sans-serif;opacity:0;pointer-events:none;text-shadow:0 0 20px rgba(255,255,255,.5)"></div>
+<label id="ctrl" hidden style="position:fixed;right:14px;bottom:12px;font-size:13px;opacity:.8;display:flex;gap:8px;align-items:center">Clap sensitivity <input id="sens" type="range" min="1" max="10" value="6"></label>
+<div id="status">No camera? Tap or click anywhere</div>
+
+<script type="module">
+const SCENES=[
+ {n:"Alien space",e:["👽","🌀","🩵","🦕","🦖","🤟🏻","🚀","🪐","✨","🪩"],bg:"radial-gradient(ellipse at 50% 120%,#1b1050 0%,#07061a 60%)",f:"saturate(.6) hue-rotate(140deg)",c:["#ffffff","#7ff5ff","#ff8fe0","#c9a8ff","#fff3a8"]},
+ {n:"Deep sea",e:["🐠","🐟","🐙","🪼","🐚","🫧","🐬","🦈","🐡","🦀"],bg:"radial-gradient(ellipse at 50% -20%,#1fa3c4 0%,#063a5c 45%,#021526 100%)",f:"saturate(.7) hue-rotate(170deg)",c:["#ffffff","#9ff0ff","#5ad1ff","#b8fff0","#e0f7ff"]},
+ {n:"Disco",e:["🪩","💃","🕺","🎶","✨","🎤","🍸","💜","🌈","⭐"],bg:"radial-gradient(ellipse at 50% 50%,#5b0f6e 0%,#1a0326 70%)",f:"saturate(1.4) hue-rotate(280deg)",c:["#ff4fd8","#ffe14f","#4fffe0","#ffffff","#a46bff"]},
+ {n:"Christmas",e:["🎄","🎁","⛄","🦌","❄️","🎅","🔔","🍪","🧦","🌟"],bg:"radial-gradient(ellipse at 50% 120%,#0f5c3a 0%,#05180f 65%)",f:"saturate(.8) hue-rotate(80deg)",c:["#ffffff","#ff5a5a","#ffe27a","#b8ffcf","#e8f4ff"]}
+];
+let sc=0,EMO=SCENES[0].e;
+const cv=document.getElementById("c"),ctx=cv.getContext("2d");
+const vid=document.getElementById("cam"),ui=document.getElementById("ui"),st=document.getElementById("status");
+let W,H,dpr;
+function size(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+size();addEventListener("resize",size);
+
+const P=[];
+function spawn(x,y,n,burst){
+  for(let i=0;i<n;i++){
+    const a=Math.random()*Math.PI*2,s=burst?3+Math.random()*6:0.4+Math.random()*1.5;
+    P.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-(burst?0:0.6),e:EMO[Math.random()*EMO.length|0],sz:22+Math.random()*26,r:Math.random()*6,vr:(Math.random()-.5)*.12,life:1,t:Math.random()*6});
+  }
+  if(P.length>400)P.splice(0,P.length-400);
+}
+
+function shoot(x,y,dx,dy,em){
+  const n=Math.hypot(dx,dy)||1,sp=4+Math.random()*2;
+  P.push({x,y,vx:dx/n*sp,vy:dy/n*sp,e:em||EMO[Math.random()*EMO.length|0],sz:40+Math.random()*16,r:(Math.random()-.5)*.6,vr:(Math.random()-.5)*.08,life:1,t:Math.random()*6});
+}
+const S=[];let SC=SCENES[0].c;
+function sparkle(x,y,n,spread){
+  for(let i=0;i<n;i++){
+    const a=Math.random()*Math.PI*2,sp=Math.random()*(spread||3);
+    S.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,sz:3+Math.random()*7,c:SC[Math.random()*SC.length|0],life:1,tw:Math.random()*6,dl:.02+Math.random()*.02});
+  }
+  if(S.length>600)S.splice(0,S.length-600);
+}
+function star(x,y,r){
+  ctx.beginPath();
+  for(let i=0;i<8;i++){const a=i*Math.PI/4,rr=i%2?r*.28:r;ctx.lineTo(x+Math.cos(a)*rr,y+Math.sin(a)*rr)}
+  ctx.closePath();ctx.fill();
+}
+function burst(pts,c){
+  const em=[...EMO].sort(()=>Math.random()-.5);
+  pts.forEach((t,j)=>{
+    const dx=t.x-c.x,dy=t.y-c.y,a=Math.atan2(dy,dx);
+    shoot(t.x,t.y,Math.cos(a-.18),Math.sin(a-.18),em[j*2]);
+    shoot(t.x,t.y,Math.cos(a+.18),Math.sin(a+.18),em[j*2+1]);
+    sparkle(t.x,t.y,6,4);
+  });
+  sparkle(c.x,c.y,18,6);
+}
+// pointer / touch fallback: tap for 5 emojis
+addEventListener("pointerdown",e=>{if(!ui.classList.contains("off"))return;const c={x:e.clientX,y:e.clientY+60};burst([-2,-1,0,1,2].map(j=>({x:e.clientX+j*30,y:e.clientY-Math.abs(j)*-8})),c)});
+
+// scenes
+const label=document.getElementById("scene");
+let labelT=0;
+function nextScene(){
+  sc=(sc+1)%SCENES.length;const z=SCENES[sc];
+  EMO=z.e;SC=z.c;document.body.style.background=z.bg;vid.style.filter=z.f;
+  label.textContent=z.n;labelT=90;
+  sparkle(W/2,H/2,60,9);
+}
+addEventListener("keydown",e=>{if(e.code==="Space"){e.preventDefault();nextScene()}});
+
+// clap detection: a sudden loud spike far above the room's usual level
+let an=null,buf,avg=0.01,lastClap=0;
+const sens=document.getElementById("sens");
+async function startMic(){
+  try{
+    const ms=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    const ac=new AudioContext();an=ac.createAnalyser();an.fftSize=1024;
+    ac.createMediaStreamSource(ms).connect(an);buf=new Float32Array(an.fftSize);
+    document.getElementById("ctrl").hidden=false;
+  }catch(e){console.log(e)}
+}
+function listen(){
+  if(!an)return;
+  an.getFloatTimeDomainData(buf);
+  let pk=0;for(const v of buf){const a=Math.abs(v);if(a>pk)pk=a}
+  const k=+sens.value; // 1 = least sensitive, 10 = most
+  const need=Math.max(0.12,0.65-k*0.05);
+  const now=performance.now();
+  if(pk>need&&pk>avg*6&&now-lastClap>900){lastClap=now;nextScene()}
+  avg=avg*0.95+pk*0.05;
+}
+
+// hand tracking
+let prevIdx=[],hl=null,tips=[],prevTips=[],pinched=[false,false],lastT=-1;
+document.getElementById("go").addEventListener("click",async()=>{
+  ui.classList.add("off");
+  st.textContent="Loading hand tracking…";
+  startMic();
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:1280,height:720}});
+    vid.srcObject=stream;await vid.play();
+    const {FilesetResolver,HandLandmarker}=await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14");
+    const fs=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    hl=await HandLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",delegate:"GPU"},runningMode:"VIDEO",numHands:2,minHandDetectionConfidence:.7,minHandPresenceConfidence:.7,minTrackingConfidence:.6});
+    st.textContent="👽 Open hand = burst · point = trail · clap = new scene";
+  }catch(err){
+    console.log(err);
+    st.textContent="Camera not available here. Drag your finger or mouse instead.";
+  }
+});
+
+function mapPt(p){
+  const vw=vid.videoWidth,vh=vid.videoHeight,s=Math.max(W/vw,H/vh);
+  const dx=(W-vw*s)/2,dy=(H-vh*s)/2;
+  return {x:W-(dx+p.x*vw*s),y:dy+p.y*vh*s};
+}
+
+// per-hand gesture state
+const H2=[0,1].map(()=>({closed:false,pt:0,np:0,sm:null,prev:null}));
+let active=[];
+function track(){
+  if(!hl||vid.readyState<2||vid.currentTime===lastT)return;
+  lastT=vid.currentTime;
+  const r=hl.detectForVideo(vid,performance.now());
+  tips=[];active=[];
+  const vw=vid.videoWidth,vh=vid.videoHeight;
+  const L=r.landmarks||[];
+  L.forEach((lm,i)=>{
+    const h=H2[i];
+    // measure in real pixels so the camera's wide shape doesn't skew distances
+    const d=(a,b)=>Math.hypot((lm[a].x-lm[b].x)*vw,(lm[a].y-lm[b].y)*vh);
+    // a finger counts as straight when its tip is clearly further from the wrist than its middle joint
+    const up=(tip,pip)=>d(tip,0)>d(pip,0)*1.18;
+    const down=(tip,pip)=>d(tip,0)<d(pip,0)*1.02;
+    const idx=up(8,6),mid=up(12,10),rng=up(16,14),pnk=up(20,18);
+    const curled=[down(12,10),down(16,14),down(20,18)];
+    [4,8,12,16,20].forEach(k=>tips.push(mapPt(lm[k])));
+
+    // burst: full fist, then all four fingers open
+    if(!idx&&!mid&&!rng&&!pnk&&down(8,6))h.closed=true;
+    if(idx&&mid&&rng&&pnk&&h.closed){
+      h.closed=false;
+      burst([4,8,12,16,20].map(k=>mapPt(lm[k])),mapPt(lm[9]));
+    }
+
+    // pointing: index straight, the other three clearly curled, held for a few frames
+    const pointing=idx&&curled.every(Boolean);
+    if(pointing){h.pt++;h.np=0}else{h.np++;if(h.np>3)h.pt=0}
+    if(h.pt>=4){
+      const raw=mapPt(lm[8]);
+      h.sm=h.sm?{x:h.sm.x+(raw.x-h.sm.x)*.5,y:h.sm.y+(raw.y-h.sm.y)*.5}:raw; // smooth the jitter
+      const t=h.sm,pv=h.prev;
+      const dist=pv?Math.hypot(t.x-pv.x,t.y-pv.y):0;
+      if(dist>5)spawn(t.x,t.y,Math.min(3,dist/18|0)+1);
+      sparkle(t.x,t.y,dist>5?2:1,1.5);
+      h.prev=t;active.push(t);
+    }else{h.sm=null;h.prev=null}
+  });
+  for(let i=L.length;i<2;i++){H2[i].pt=0;H2[i].sm=null;H2[i].prev=null}
+}
+
+function frame(){
+  track();listen();
+  if(labelT>0){labelT--;label.style.opacity=Math.min(1,labelT/30)}
+  ctx.clearRect(0,0,W,H);
+  ctx.textAlign="center";ctx.textBaseline="middle";
+  for(let i=P.length-1;i>=0;i--){
+    const p=P[i];
+    p.t+=.05;p.x+=p.vx+Math.sin(p.t)*.4;p.y+=p.vy;p.vx*=.97;p.vy=p.vy*.97-.03;
+    p.r+=p.vr;p.life-=.028;
+    if(p.life<=0){P.splice(i,1);continue}
+    if(Math.random()<.35)sparkle(p.x,p.y,1,.6);
+    ctx.save();ctx.globalAlpha=Math.min(1,p.life*1.6);
+    ctx.translate(p.x,p.y);ctx.rotate(p.r);
+    ctx.font=`${p.sz*(0.6+p.life*0.4)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+    ctx.fillText(p.e,0,0);ctx.restore();
+  }
+  ctx.save();ctx.shadowBlur=12;
+  for(let i=S.length-1;i>=0;i--){
+    const q=S[i];q.x+=q.vx;q.y+=q.vy;q.vx*=.94;q.vy=q.vy*.94+.02;q.life-=q.dl;q.tw+=.35;
+    if(q.life<=0){S.splice(i,1);continue}
+    ctx.globalAlpha=q.life*(.55+.45*Math.sin(q.tw));ctx.fillStyle=q.c;ctx.shadowColor=q.c;
+    star(q.x,q.y,q.sz*(.5+q.life*.5));
+  }
+  ctx.restore();
+  // faint dots on fingertips, bright ring on the pointing finger
+  ctx.save();ctx.fillStyle="rgba(127,245,255,.45)";
+  tips.forEach(t=>{ctx.beginPath();ctx.arc(t.x,t.y,4,0,Math.PI*2);ctx.fill()});
+  ctx.strokeStyle="#7ff5ff";ctx.lineWidth=3;ctx.shadowColor="#7ff5ff";ctx.shadowBlur=20;
+  active.forEach(t=>{ctx.beginPath();ctx.arc(t.x,t.y,14,0,Math.PI*2);ctx.stroke()});
+  ctx.restore();
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>
