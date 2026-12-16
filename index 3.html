@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alien wave</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden;background:#111;font-family:"Inter Tight",system-ui,sans-serif;color:#fff;touch-action:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#cam{position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
+.hud{position:fixed;font-size:13px;line-height:1.35;font-weight:500;pointer-events:none;text-shadow:0 1px 8px rgba(0,0,0,.45)}
+#tl{top:16px;left:18px;font-weight:800}
+#tr{top:16px;right:18px;text-align:right}
+#bl{bottom:16px;left:18px;max-width:46ch}
+#br{bottom:16px;right:18px;text-align:right;font-size:clamp(22px,3.4vw,34px);font-weight:800;line-height:1}
+#br small{display:block;font-size:13px;font-weight:500;margin-bottom:6px}
+#tag{position:fixed;left:0;top:0;font-size:12px;font-weight:700;background:#fff;color:#111;padding:4px 8px;pointer-events:none;opacity:0;white-space:nowrap}
+#ui{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:#b9a888;color:#1d1c1a;transition:opacity .5s}
+#ui.off{opacity:0;pointer-events:none}
+#ui .box{max-width:560px}
+#ui h1{font-size:clamp(48px,11vw,104px);line-height:.92;letter-spacing:-.04em;margin:0 0 18px;font-weight:800}
+#ui p{font-size:17px;margin:0 0 26px;max-width:38ch}
+button{font:700 16px "Inter Tight",sans-serif;padding:15px 26px;border-radius:999px;border:0;background:#1d1c1a;color:#ece4d3;cursor:pointer}
+button:focus-visible{outline:3px solid #3346ff;outline-offset:3px}
+#ctrl{position:fixed;left:50%;top:16px;transform:translateX(-50%);display:flex;gap:10px;align-items:center;font-size:12px;text-shadow:0 1px 8px rgba(0,0,0,.45)}
+#ctrl input{accent-color:#fff;width:110px}
+@media (max-width:600px){#bl{display:none}#ctrl{top:auto;bottom:64px}}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted></video>
+<canvas id="c"></canvas>
+
+<div class="hud" id="tl">Alien wave</div>
+<div class="hud" id="tr">Clap to change<br>the effect</div>
+<div class="hud" id="bl">Frame with both hands, or open an L with your thumb and index finger</div>
+<div class="hud" id="br"><small id="num">01 / 03</small><span id="name">Pixel</span></div>
+<div id="tag">Pixel</div>
+<label id="ctrl" hidden>Clap sensitivity <input id="sens" type="range" min="1" max="10" value="6"></label>
+
+<div id="ui">
+  <div class="box">
+    <h1>Open a<br>window.</h1>
+    <p>Frame yourself with your hands. Inside the frame you turn into pixels, liquid metal or gradient. Clap to switch.</p>
+    <button id="go">Start camera and mic</button>
+    <p id="err" style="margin-top:18px;font-size:14px" hidden></p>
+  </div>
+</div>
+
+<script type="module">
+{
+const cv=document.getElementById("c"),vid=document.getElementById("cam"),ui=document.getElementById("ui");
+const gl=cv.getContext("webgl",{antialias:false,premultipliedAlpha:false});
+
+const VS=`attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}`;
+const FS=`
+precision highp float;
+uniform vec2 u_res,u_vid;
+uniform float u_time,u_t,u_k,u_hv,u_a;
+uniform int u_s0,u_s1;
+uniform vec4 u_box;
+uniform sampler2D u_v;
+
+float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+vec2 vuv(vec2 p){
+  vec2 su=p/u_res;float va=u_vid.x/u_vid.y,sa=u_res.x/u_res.y;
+  vec2 s=vec2(1.);if(sa>va)s.y=va/sa;else s.x=sa/va;
+  vec2 vu=.5+(su-.5)*s;return vec2(1.-vu.x,1.-vu.y);
+}
+vec3 cam(vec2 p){
+  if(u_hv<.5){vec2 uv=p/u_res;float v=.5+.35*sin(uv.x*5.+u_time*.6)*cos(uv.y*4.-u_time*.4);return vec3(v*.95,v*.9,v*.85);}
+  return texture2D(u_v,vuv(p)).rgb;
+}
+float L(vec2 p){return dot(cam(p),vec3(.299,.587,.114));}
+float hb(vec2 p,float o){return (L(p+vec2(o,o))+L(p-vec2(o,o))+L(p+vec2(o,-o))+L(p+vec2(-o,o)))*.25;}
+
+/* ---- 1. pixel: posterised inks on kraft ---- */
+float b2(vec2 a){a=floor(a);return fract(a.x/2.+a.y*a.y*.75);}
+float b4(vec2 a){return b2(.5*a)*.25+b2(a);}
+vec3 pixelFX(vec2 p){
+  float cell=9.*u_k;vec2 id=floor(p/cell);vec2 q=(id+.5)*cell;
+  float l=clamp((L(q)-.08)*1.3,0.,1.)+(b4(id)-.5)*.14;
+  float g=hash(floor(p/(1.5*u_k))+floor(u_time*12.));
+  vec3 c;
+  if(l>.64)c=vec3(.725,.66,.535);
+  else if(l>.49)c=vec3(.95,.84,.36);
+  else if(l>.35)c=vec3(.17,.34,.11);
+  else if(l>.21)c=vec3(.20,.27,1.);
+  else c=vec3(.11,.105,.10);
+  return c+(g-.5)*.05;
+}
+
+/* ---- 2. liquid metal: you as a chrome relief ---- */
+vec3 env(vec3 r){
+  float y=r.y+.18;
+  vec3 c=y>0.?mix(vec3(.62,.66,.76),vec3(.98,.98,1.),smoothstep(0.,.75,y))
+             :mix(vec3(.10,.09,.11),vec3(.58,.54,.50),smoothstep(-.9,-.08,y));
+  c=mix(c,vec3(.03),smoothstep(.06,0.,abs(y))*.9);
+  c+=smoothstep(.02,0.,abs(y-.42))*.25;
+  c+=pow(max(0.,sin(r.x*4.5+1.3)),24.)*.35;
+  c*=mix(vec3(1.),vec3(1.07,.96,.86),smoothstep(-.3,.9,r.x)*.55);
+  c*=mix(vec3(1.),vec3(.88,.94,1.08),smoothstep(.2,-.9,r.x)*.4);
+  return c;
+}
+float hs(vec2 p){return smoothstep(.08,.92,hb(p,4.*u_k));}
+vec3 chromeFX(vec2 p){
+  float e=4.*u_k;
+  vec2 g=vec2(hs(p+vec2(e,0.))-hs(p-vec2(e,0.)),hs(p+vec2(0.,e))-hs(p-vec2(0.,e)));
+  vec3 n=normalize(vec3(-g*3.2,1.));
+  vec3 c=env(reflect(vec3(0.,0.,-1.),n));
+  c=mix(c,c*.45,pow(1.-n.z,1.5)*.7);
+  c+=pow(max(0.,dot(n,normalize(vec3(-.45,.6,.68)))),60.)*.8;
+  return c;
+}
+
+/* ---- 3. gradient map with grain ---- */
+vec3 gmap(float t){
+  t=clamp(t,0.,1.);
+  vec3 a=vec3(.05,.04,.14),b=vec3(.13,.2,.85),c=vec3(.95,.35,.62),d=vec3(1.,.62,.32),e=vec3(1.,.93,.82);
+  if(t<.25)return mix(a,b,t/.25);
+  if(t<.5)return mix(b,c,(t-.25)/.25);
+  if(t<.75)return mix(c,d,(t-.5)/.25);
+  return mix(d,e,(t-.75)/.25);
+}
+vec3 gradFX(vec2 p){
+  float l=hb(p,3.*u_k);
+  return gmap(l*1.1-.05+.06*sin(u_time*.7))+(hash(p+fract(u_time*7.))-.5)*.08;
+}
+
+vec3 shade(int s,vec2 p){
+  if(s==0)return pixelFX(p);
+  if(s==1)return chromeFX(p);
+  return gradFX(p);
+}
+void main(){
+  vec2 p=gl_FragCoord.xy;
+  vec3 base=cam(p);
+  float gy=dot(base,vec3(.299,.587,.114));
+  base=mix(base,vec3(gy),.3)*.9+(hash(p+fract(u_time))-.5)*.03;
+  if(u_a>.01){
+    vec4 b=u_box;
+    if(p.x>=b.x&&p.x<=b.z&&p.y>=b.y&&p.y<=b.w){
+      vec3 col=shade(u_s1,p);
+      if(u_t<1.){
+        vec3 c0=shade(u_s0,p);
+        col=mix(c0,col,step(hash(floor(p/(22.*u_k))),u_t));
+      }
+      float d=min(min(p.x-b.x,b.z-p.x),min(p.y-b.y,b.w-p.y));
+      base=mix(col,vec3(1.),step(d,2.*u_k));
+    }
+  }
+  gl_FragColor=vec4(base,1.);
+}`;
+
+const err=t=>{const e=document.getElementById("err");e.hidden=false;e.textContent=t};
+let prog,U={};
+function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s}
+if(!gl)err("Sorry, this browser doesn't support the graphics this needs (WebGL).");
+else{
+  try{
+    prog=gl.createProgram();
+    gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));
+    gl.linkProgram(prog);
+    if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog));
+    gl.useProgram(prog);
+    const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]),gl.STATIC_DRAW);
+    const a=gl.getAttribLocation(prog,"a");gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
+    ["u_res","u_vid","u_time","u_t","u_k","u_hv","u_a","u_s0","u_s1","u_box","u_v"].forEach(n=>U[n]=gl.getUniformLocation(prog,n));
+  }catch(e){console.error(e);prog=null;err("The graphics failed to start on this device: "+String(e.message).slice(0,160))}
+}
+const tex=gl&&gl.createTexture();
+if(gl){
+  gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([255,255,255,255]));
+  [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T].forEach(p=>gl.texParameteri(gl.TEXTURE_2D,p,gl.CLAMP_TO_EDGE));
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+}
+
+let W,H,K;
+function size(){W=innerWidth;H=innerHeight;K=Math.min(devicePixelRatio||1,1.25);if(W*H>1.6e6)K=Math.min(K,1);cv.width=Math.round(W*K);cv.height=Math.round(H*K);K=cv.width/W;if(gl)gl.viewport(0,0,cv.width,cv.height)}
+size();addEventListener("resize",size);
+
+// ---------- scenes ----------
+const SC=["Pixel","Liquid metal","Gradient"];
+let s0=0,s1=0,tr=1;
+const nameEl=document.getElementById("name"),numEl=document.getElementById("num"),tag=document.getElementById("tag");
+function nextScene(){
+  s0=s1;s1=(s1+1)%SC.length;tr=0;
+  nameEl.textContent=SC[s1];tag.textContent=SC[s1];numEl.textContent=`0${s1+1} / 0${SC.length}`;
+}
+addEventListener("keydown",e=>{if(e.code==="Space"){e.preventDefault();nextScene()}});
+
+// ---------- the window (box) ----------
+let target=null;               // rect the hands or pointer are asking for, in screen px
+let rect={x0:W*.35,y0:H*.3,x1:W*.65,y1:H*.7},openA=0;
+function setTarget(a,b){
+  const x0=Math.min(a.x,b.x),x1=Math.max(a.x,b.x),y0=Math.min(a.y,b.y),y1=Math.max(a.y,b.y);
+  target=(x1-x0>30&&y1-y0>30)?{x0,y0,x1,y1}:null;
+}
+
+// pointer fallback: drag to draw a box
+let drag=null,handBox=null;
+addEventListener("pointerdown",e=>{if(ui.classList.contains("off"))drag={a:{x:e.clientX,y:e.clientY},b:{x:e.clientX,y:e.clientY}}});
+addEventListener("pointermove",e=>{if(drag)drag.b={x:e.clientX,y:e.clientY}});
+addEventListener("pointerup",()=>{drag=null});
+
+// ---------- clap ----------
+let an=null,abuf,avg=.01,lastClap=0;
+const sens=document.getElementById("sens");
+async function startMic(){
+  try{
+    const ms=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    const ac=new (window.AudioContext||window.webkitAudioContext)();await ac.resume();
+    an=ac.createAnalyser();an.fftSize=1024;ac.createMediaStreamSource(ms).connect(an);abuf=new Float32Array(an.fftSize);
+    document.getElementById("ctrl").hidden=false;
+  }catch(e){console.log(e)}
+}
+function listen(){
+  if(!an)return;
+  an.getFloatTimeDomainData(abuf);
+  let pk=0;for(const v of abuf){const a=Math.abs(v);if(a>pk)pk=a}
+  const need=Math.max(.12,.65-(+sens.value)*.05),now=performance.now();
+  if(pk>need&&pk>avg*6&&now-lastClap>900){lastClap=now;nextScene()}
+  avg=avg*.95+pk*.05;
+}
+
+// ---------- hands ----------
+let hl=null,lastT=-1,hasVid=0,miss=0;
+document.getElementById("go").addEventListener("click",async()=>{
+  ui.classList.add("off");
+  startMic();
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:1280,height:720}});
+    vid.srcObject=stream;await vid.play();hasVid=1;
+  }catch(e){console.log(e);document.getElementById("bl").textContent="Camera not available here. Drag to draw a window instead.";return}
+  try{
+    const {FilesetResolver,HandLandmarker}=await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14");
+    const fs=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    hl=await HandLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",delegate:"GPU"},runningMode:"VIDEO",numHands:2,minHandDetectionConfidence:.7,minHandPresenceConfidence:.7,minTrackingConfidence:.6});
+  }catch(e){console.log(e);document.getElementById("bl").textContent="Hand tracking couldn't load (check your internet). Drag to draw a window instead."}
+});
+function mapPt(p){
+  const vw=vid.videoWidth,vh=vid.videoHeight,s=Math.max(W/vw,H/vh);
+  return {x:W-((W-vw*s)/2+p.x*vw*s),y:(H-vh*s)/2+p.y*vh*s};
+}
+function track(){
+  if(!hl||vid.readyState<2||vid.currentTime===lastT)return;
+  lastT=vid.currentTime;
+  const r=hl.detectForVideo(vid,performance.now());
+  const Ls=r.landmarks||[],vw=vid.videoWidth,vh=vid.videoHeight;
+  let box=null;
+  if(Ls.length>=2){
+    // two hands: one corner at each hand, between thumb tip and index tip
+    const c=Ls.slice(0,2).map(lm=>{const a=mapPt(lm[4]),b=mapPt(lm[8]);return {x:(a.x+b.x)/2,y:(a.y+b.y)/2}});
+    box=[c[0],c[1]];
+  }else if(Ls.length===1){
+    // one hand: an L shape (index straight, other three curled) opens a box from thumb tip to index tip
+    const lm=Ls[0],d=(a,b)=>Math.hypot((lm[a].x-lm[b].x)*vw,(lm[a].y-lm[b].y)*vh);
+    const up=(t,p)=>d(t,0)>d(p,0)*1.18,down=(t,p)=>d(t,0)<d(p,0)*1.05;
+    const t=mapPt(lm[4]),i=mapPt(lm[8]);
+    if(up(8,6)&&down(12,10)&&down(16,14)&&down(20,18)&&Math.hypot(t.x-i.x,t.y-i.y)>70)box=[t,i];
+  }
+  // tolerate a few missed frames so the window doesn't flicker
+  if(box){handBox=box;miss=0}else if(++miss>4)handBox=null;
+}
+
+// ---------- loop ----------
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;
+  track();listen();
+  tr=Math.min(1,tr+dt/.9);
+  target=null;
+  if(handBox)setTarget(handBox[0],handBox[1]);
+  else if(drag)setTarget(drag.a,drag.b);
+  if(target){
+    const f=openA<.05?1:.45; // snap into place when opening, then follow smoothly
+    for(const k in rect)rect[k]+=(target[k]-rect[k])*f;
+  }
+  openA+=((target?1:0)-openA)*(target?.25:.18);
+  const cx=(rect.x0+rect.x1)/2,cy=(rect.y0+rect.y1)/2,hw=(rect.x1-rect.x0)/2*openA,hh=(rect.y1-rect.y0)/2*openA;
+  tag.style.opacity=openA>.5?1:0;
+  tag.style.transform=`translate(${cx-hw}px,${cy-hh-24}px)`;
+  if(gl&&prog){
+    if(hasVid&&vid.readyState>=2){gl.bindTexture(gl.TEXTURE_2D,tex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,vid)}
+    gl.uniform2f(U.u_res,cv.width,cv.height);
+    gl.uniform2f(U.u_vid,vid.videoWidth||1280,vid.videoHeight||720);
+    gl.uniform1f(U.u_time,now/1000);gl.uniform1f(U.u_t,tr);gl.uniform1f(U.u_k,K);
+    gl.uniform1f(U.u_hv,hasVid&&vid.readyState>=2?1:0);gl.uniform1f(U.u_a,openA);
+    gl.uniform1i(U.u_s0,s0);gl.uniform1i(U.u_s1,s1);
+    gl.uniform4f(U.u_box,(cx-hw)*K,(H-(cy+hh))*K,(cx+hw)*K,(H-(cy-hh))*K);
+    gl.uniform1i(U.u_v,0);
+    gl.drawArrays(gl.TRIANGLES,0,6);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
